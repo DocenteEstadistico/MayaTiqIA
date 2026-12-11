@@ -1,16 +1,23 @@
-import React, { useState } from 'react';
-import { 
-  UserCog, GraduationCap, Users, BookOpen, AlertTriangle, CheckCircle2, 
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  UserCog, GraduationCap, Users, BookOpen, AlertTriangle, CheckCircle2,
   TrendingUp, Download, Plus, FileText, Send, Sparkles, Search, ChevronRight,
   PieChart, BarChart3, Filter, Award, ShieldAlert, Mail
 } from 'lucide-react';
 import { toast } from 'sonner';
 import confetti from 'canvas-confetti';
+import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
 
-export default function PortalProfesorDirectorView({ onVolver }) {
+export default function PortalProfesorDirectorView({ onVolver, workspaceId, classId }) {
   const [tabActiva, setTabActiva] = useState('profesor'); // 'profesor' | 'director'
-  const [seccionSeleccionada, setSeccionSeleccionada] = useState('3_bach_a');
-  
+  const [seccionSeleccionada, setSeccionSeleccionada] = useState(classId || null);
+  const [clases, setClases] = useState([]);
+  const [heatmap, setHeatmap] = useState([]);
+  const [metricasAula, setMetricasAula] = useState(null);
+  const [metricasInstitucion, setMetricasInstitucion] = useState(null);
+  const [alertas, setAlertas] = useState([]);
+  const [cargando, setCargando] = useState(false);
+
   // Estado de Asignador de Tareas
   const [materiaTarea, setMateriaTarea] = useState('algebra');
   const [numEjerciciosTarea, setNumEjerciciosTarea] = useState(15);
@@ -38,21 +45,53 @@ export default function PortalProfesorDirectorView({ onVolver }) {
     });
   };
 
-  // Datos simulados de mapa de calor de aula
-  const temasHeatmap = [
-    { tema: 'Aritmética y Razones', dominio: 88, estado: 'excelente' },
-    { tema: 'Álgebra & Ecuaciones 2x2', dominio: 54, estado: 'critico' },
-    { tema: 'Geometría y Pitágoras', dominio: 76, estado: 'bueno' },
-    { tema: 'Teoría de Conjuntos & Venn', dominio: 82, estado: 'excelente' },
-    { tema: 'Progresiones y Patrones', dominio: 61, estado: 'atencion' },
-  ];
+  const cargarClases = useCallback(async () => {
+    if (!isSupabaseConfigured || !workspaceId) return;
+    const { data, error } = await supabase
+      .from('classes')
+      .select('id, name, subject, grade, school_year')
+      .eq('workspace_id', workspaceId)
+      .is('archived_at', null)
+      .order('created_at', { ascending: false });
+    if (error) {
+      toast.error('No se pudieron cargar las clases.');
+      return;
+    }
+    setClases(data ?? []);
+    if ((data?.length ?? 0) > 0 && !seccionSeleccionada) {
+      setSeccionSeleccionada(data[0].id);
+    }
+  }, [workspaceId, seccionSeleccionada]);
 
-  // Datos simulados de alertas tempranas para el Director
-  const alertasTempranas = [
-    { id: 1, estudiante: 'Carlos Mendoza', grado: '3º Bachillerato A', racha: 1, promedio: 58, riesgo: 'Alto' },
-    { id: 2, estudiante: 'Sofía Gutiérrez', grado: '2º Admisión PAA', racha: 0, promedio: 62, riesgo: 'Medio' },
-    { id: 3, estudiante: 'Mateo Morales', grado: '3º Bachillerato B', racha: 2, promedio: 64, riesgo: 'Medio' },
-  ];
+  const cargarPanelProfesor = useCallback(async (claseId) => {
+    if (!isSupabaseConfigured || !claseId) return;
+    setCargando(true);
+    const [{ data: heatmapData, error: e1 }, { data: metricas, error: e2 }] = await Promise.all([
+      supabase.rpc('class_topic_heatmap', { p_class_id: claseId }),
+      supabase.rpc('class_metrics',       { p_class_id: claseId }),
+    ]);
+    if (e1 || e2) toast.error('No se pudo cargar el panel del profesor.');
+    setHeatmap(heatmapData ?? []);
+    setMetricasAula(metricas ?? null);
+    setCargando(false);
+  }, []);
+
+  const cargarPanelDirector = useCallback(async () => {
+    if (!isSupabaseConfigured || !workspaceId) return;
+    setCargando(true);
+    const [{ data: inst, error: e1 }, { data: warn, error: e2 }] = await Promise.all([
+      supabase.rpc('institution_metrics', { p_workspace_id: workspaceId }),
+      supabase.rpc('early_warnings',      { p_workspace_id: workspaceId }),
+    ]);
+    if (e1 || e2) toast.error('No se pudo cargar el panel del director.');
+    setMetricasInstitucion(inst ?? null);
+    setAlertas(warn ?? []);
+    setCargando(false);
+  }, [workspaceId]);
+
+  useEffect(() => { cargarClases(); }, [cargarClases]);
+  useEffect(() => { if (tabActiva === 'profesor' && seccionSeleccionada) cargarPanelProfesor(seccionSeleccionada); }, [tabActiva, seccionSeleccionada, cargarPanelProfesor]);
+  useEffect(() => { if (tabActiva === 'director') cargarPanelDirector(); }, [tabActiva, cargarPanelDirector]);
 
   return (
     <div className="space-y-8 animate-stagger-in pb-12">
@@ -106,13 +145,39 @@ export default function PortalProfesorDirectorView({ onVolver }) {
       {/* 👩‍🏫 VISTA 1: PANEL DEL PROFESOR */}
       {tabActiva === 'profesor' && (
         <div className="space-y-8">
+          {/* Selector de clase */}
+          {clases.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {clases.map((c) => {
+                const activo = c.id === seccionSeleccionada;
+                return (
+                  <button
+                    key={c.id}
+                    onClick={() => setSeccionSeleccionada(c.id)}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold border transition-all ${
+                      activo
+                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-md'
+                        : 'bg-white dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-200 border-emerald-500/30 hover:bg-emerald-50 dark:hover:bg-emerald-900'
+                    }`}
+                  >
+                    {c.name}{c.subject ? ` · ${c.subject}` : ''}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Tarjetas de Métricas de Aula */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white dark:bg-emerald-950/40 p-5 rounded-2xl border border-emerald-500/20 shadow-sm flex items-center justify-between">
               <div>
-                <span className="text-xs font-bold text-gray-500 dark:text-emerald-300 uppercase tracking-wider">Alumnos Activos</span>
-                <h3 className="text-2xl font-extrabold text-emerald-800 dark:text-emerald-200 mt-1">32 / 32</h3>
-                <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">Sección 3º A</span>
+                <span className="text-xs font-bold text-gray-500 dark:text-emerald-300 uppercase tracking-wider">Alumnos Activos (7d)</span>
+                <h3 className="text-2xl font-extrabold text-emerald-800 dark:text-emerald-200 mt-1">
+                  {cargando ? '—' : `${metricasAula?.students_active ?? 0} / ${metricasAula?.students_total ?? 0}`}
+                </h3>
+                <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">
+                  {clases.find(c => c.id === seccionSeleccionada)?.name ?? 'Sin clase seleccionada'}
+                </span>
               </div>
               <div className="p-3 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
                 <Users className="w-6 h-6" />
@@ -122,8 +187,10 @@ export default function PortalProfesorDirectorView({ onVolver }) {
             <div className="bg-white dark:bg-emerald-950/40 p-5 rounded-2xl border border-emerald-500/20 shadow-sm flex items-center justify-between">
               <div>
                 <span className="text-xs font-bold text-gray-500 dark:text-emerald-300 uppercase tracking-wider">Promedio de Maestría</span>
-                <h3 className="text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-1">74%</h3>
-                <span className="text-[11px] text-amber-700 dark:text-amber-300 font-semibold">+6% vs mes anterior</span>
+                <h3 className="text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-1">
+                  {cargando ? '—' : `${metricasAula?.promedio ?? 0}%`}
+                </h3>
+                <span className="text-[11px] text-amber-700 dark:text-amber-300 font-semibold">Dominio global</span>
               </div>
               <div className="p-3 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
                 <TrendingUp className="w-6 h-6" />
@@ -132,9 +199,11 @@ export default function PortalProfesorDirectorView({ onVolver }) {
 
             <div className="bg-white dark:bg-emerald-950/40 p-5 rounded-2xl border border-emerald-500/20 shadow-sm flex items-center justify-between">
               <div>
-                <span className="text-xs font-bold text-gray-500 dark:text-emerald-300 uppercase tracking-wider">Tareas Entregadas</span>
-                <h3 className="text-2xl font-extrabold text-teal-600 dark:text-teal-300 mt-1">94%</h3>
-                <span className="text-[11px] text-teal-700 dark:text-teal-400 font-semibold">30 de 32 entregados</span>
+                <span className="text-xs font-bold text-gray-500 dark:text-emerald-300 uppercase tracking-wider">Temas con actividad</span>
+                <h3 className="text-2xl font-extrabold text-teal-600 dark:text-teal-300 mt-1">
+                  {cargando ? '—' : heatmap.length}
+                </h3>
+                <span className="text-[11px] text-teal-700 dark:text-teal-400 font-semibold">últimos registros</span>
               </div>
               <div className="p-3 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400">
                 <CheckCircle2 className="w-6 h-6" />
@@ -144,8 +213,10 @@ export default function PortalProfesorDirectorView({ onVolver }) {
             <div className="bg-white dark:bg-emerald-950/40 p-5 rounded-2xl border border-emerald-500/20 shadow-sm flex items-center justify-between">
               <div>
                 <span className="text-xs font-bold text-gray-500 dark:text-emerald-300 uppercase tracking-wider">Tema Crítico</span>
-                <h3 className="text-lg font-extrabold text-red-600 dark:text-red-400 mt-1 truncate max-w-[140px]">Álgebra 2x2</h3>
-                <span className="text-[11px] text-red-500 font-semibold">54% de precisión</span>
+                <h3 className="text-lg font-extrabold text-red-600 dark:text-red-400 mt-1 truncate max-w-[140px]">
+                  {metricasAula?.tema_critico ?? '—'}
+                </h3>
+                <span className="text-[11px] text-red-500 font-semibold">Menor dominio</span>
               </div>
               <div className="p-3 rounded-xl bg-red-500/10 text-red-500">
                 <AlertTriangle className="w-6 h-6" />
@@ -169,7 +240,13 @@ export default function PortalProfesorDirectorView({ onVolver }) {
               </div>
 
               <div className="space-y-4">
-                {temasHeatmap.map((item, idx) => {
+                {heatmap.length === 0 && !cargando && (
+                  <p className="text-sm text-gray-500 dark:text-emerald-300/70">
+                    Aún no hay suficientes intentos en esta clase para calcular el mapa de calor.
+                  </p>
+                )}
+                {heatmap.map((item, idx) => {
+                  const dominio = Number(item.dominio) || 0;
                   let colorBarra = 'bg-emerald-500';
                   let textoBadge = 'Excelente';
                   if (item.estado === 'critico') {
@@ -181,18 +258,18 @@ export default function PortalProfesorDirectorView({ onVolver }) {
                   }
 
                   return (
-                    <div key={idx} className="space-y-1.5 p-3 rounded-2xl bg-gray-50 dark:bg-emerald-900/30 border border-emerald-500/10">
+                    <div key={`${item.topic}-${idx}`} className="space-y-1.5 p-3 rounded-2xl bg-gray-50 dark:bg-emerald-900/30 border border-emerald-500/10">
                       <div className="flex justify-between items-center text-xs font-bold">
-                        <span className="text-gray-800 dark:text-emerald-100">{item.tema}</span>
+                        <span className="text-gray-800 dark:text-emerald-100 capitalize">{item.topic}</span>
                         <div className="flex items-center gap-2">
-                          <span className="font-extrabold text-stone-900 dark:text-white">{item.dominio}% Dominio</span>
+                          <span className="font-extrabold text-stone-900 dark:text-white">{dominio}% Dominio</span>
                           <span className={`text-[10px] px-2 py-0.5 rounded-full text-white font-bold ${colorBarra}`}>
                             {textoBadge}
                           </span>
                         </div>
                       </div>
                       <div className="w-full bg-gray-200 dark:bg-emerald-950 h-3 rounded-full overflow-hidden p-0.5">
-                        <div className={`${colorBarra} h-full rounded-full transition-all duration-500`} style={{ width: `${item.dominio}%` }}></div>
+                        <div className={`${colorBarra} h-full rounded-full transition-all duration-500`} style={{ width: `${Math.min(100, dominio)}%` }}></div>
                       </div>
                     </div>
                   );
@@ -286,20 +363,28 @@ export default function PortalProfesorDirectorView({ onVolver }) {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
             <div className="bg-gradient-to-br from-emerald-900 to-teal-950 text-white p-6 rounded-3xl border border-emerald-500/30 shadow-xl space-y-2">
               <span className="text-xs font-bold text-emerald-300 uppercase tracking-wider">Matrícula Activa Institucional</span>
-              <h3 className="text-3xl font-black text-amber-300">240 Estudiantes</h3>
-              <p className="text-xs text-emerald-200">En 8 secciones (Bachillerato & Admisión PAA)</p>
+              <h3 className="text-3xl font-black text-amber-300">
+                {cargando ? '—' : `${metricasInstitucion?.students_total ?? 0} Estudiantes`}
+              </h3>
+              <p className="text-xs text-emerald-200">Inscritos en las clases activas</p>
             </div>
 
             <div className="bg-gradient-to-br from-teal-900 to-emerald-950 text-white p-6 rounded-3xl border border-teal-500/30 shadow-xl space-y-2">
-              <span className="text-xs font-bold text-teal-300 uppercase tracking-wider">Rendimiento Promedio Institucional</span>
-              <h3 className="text-3xl font-black text-amber-300">1,280 / 1,600 pts</h3>
-              <p className="text-xs text-teal-200">Simulacro PAA Ponderado Global</p>
+              <span className="text-xs font-bold text-teal-300 uppercase tracking-wider">Precisión Promedio Institucional</span>
+              <h3 className="text-3xl font-black text-amber-300">
+                {cargando ? '—' : `${metricasInstitucion?.avg_accuracy ?? 0}%`}
+              </h3>
+              <p className="text-xs text-teal-200">Sobre todos los intentos registrados</p>
             </div>
 
             <div className="bg-gradient-to-br from-amber-950 to-emerald-950 text-white p-6 rounded-3xl border border-amber-500/30 shadow-xl space-y-2">
-              <span className="text-xs font-bold text-amber-300 uppercase tracking-wider">Índice de Retención & Racha</span>
-              <h3 className="text-3xl font-black text-amber-300">92.4%</h3>
-              <p className="text-xs text-amber-200">Promedio de 4.8 días/semana conectados</p>
+              <span className="text-xs font-bold text-amber-300 uppercase tracking-wider">Retención (últimos 7 días)</span>
+              <h3 className="text-3xl font-black text-amber-300">
+                {cargando ? '—' : `${metricasInstitucion?.retention_7d_pct ?? 0}%`}
+              </h3>
+              <p className="text-xs text-amber-200">
+                {metricasInstitucion?.active_7d ?? 0} activos de {metricasInstitucion?.students_total ?? 0}
+              </p>
             </div>
           </div>
 
@@ -330,28 +415,38 @@ export default function PortalProfesorDirectorView({ onVolver }) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-emerald-500/10 text-xs font-semibold text-gray-800 dark:text-emerald-100">
-                  {alertasTempranas.map((est) => (
-                    <tr key={est.id} className="hover:bg-emerald-500/5 transition-colors">
-                      <td className="py-3 px-3 font-bold">{est.estudiante}</td>
-                      <td className="py-3 px-3">{est.grado}</td>
-                      <td className="py-3 px-3">{est.racha} días 🔥</td>
-                      <td className="py-3 px-3 font-extrabold text-amber-600 dark:text-amber-400">{est.promedio}%</td>
-                      <td className="py-3 px-3">
-                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold text-white ${est.riesgo === 'Alto' ? 'bg-red-500' : 'bg-amber-500'}`}>
-                          Riesgo {est.riesgo}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 text-right">
-                        <button
-                          onClick={() => handleEnviarAlertaPadres(est.estudiante)}
-                          className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-stone-900 font-extrabold text-[11px] flex items-center gap-1.5 ml-auto transition-all active:scale-95"
-                        >
-                          <Mail size={12} />
-                          <span>Notificar Padres</span>
-                        </button>
+                  {alertas.length === 0 && !cargando && (
+                    <tr>
+                      <td colSpan={6} className="py-6 px-3 text-center text-gray-500 dark:text-emerald-300/70">
+                        No hay alertas activas. Todos los estudiantes muestran rendimiento aceptable.
                       </td>
                     </tr>
-                  ))}
+                  )}
+                  {alertas.map((est) => {
+                    const riesgoColor = est.riesgo === 'Alto' ? 'bg-red-500' : est.riesgo === 'Medio' ? 'bg-amber-500' : 'bg-emerald-500';
+                    return (
+                      <tr key={est.student_id} className="hover:bg-emerald-500/5 transition-colors">
+                        <td className="py-3 px-3 font-bold">{est.display_name}</td>
+                        <td className="py-3 px-3">{est.class_name}</td>
+                        <td className="py-3 px-3">{est.racha_dias} días 🔥</td>
+                        <td className="py-3 px-3 font-extrabold text-amber-600 dark:text-amber-400">{Number(est.accuracy) || 0}%</td>
+                        <td className="py-3 px-3">
+                          <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold text-white ${riesgoColor}`}>
+                            Riesgo {est.riesgo}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-right">
+                          <button
+                            onClick={() => handleEnviarAlertaPadres(est.display_name)}
+                            className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-stone-900 font-extrabold text-[11px] flex items-center gap-1.5 ml-auto transition-all active:scale-95"
+                          >
+                            <Mail size={12} />
+                            <span>Notificar Padres</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
