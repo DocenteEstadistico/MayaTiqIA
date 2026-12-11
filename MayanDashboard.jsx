@@ -5,7 +5,7 @@ import { useThesisSocket } from './hooks/useThesisSocket';
 import {
   BookOpen, Calculator, Languages, FlaskConical, Dna, Globe,
   UserCog, Wifi, WifiOff, Sun, Moon, Home, GraduationCap, ChevronRight,
-  Flame, Star, Sparkles, Trophy, Sliders, Play, Award, Leaf, MessageCircle
+  Flame, Star, Sparkles, Trophy, Sliders, Play, Award, Leaf, MessageCircle, Shield
 } from 'lucide-react';
 
 import PerfilSelector from './PerfilSelector';
@@ -20,8 +20,10 @@ import AdmisionUniView from './AdmisionUniView';
 import AgroTechIA from './src/components/AgroTechIA';
 import SimuladoresPhETView from './src/components/SimuladoresPhETView';
 import PortalProfesorDirectorView from './src/components/PortalProfesorDirectorView';
+import PortalPadreView from './src/components/PortalPadreView';
 import PegasusAssistantView from './src/components/PegasusAssistantView';
 import QuimicaView from './QuimicaView';
+import { useWorkspaceRole } from './hooks/useWorkspaceRole';
 import './mayan-theme.css';
 
 const materias = [
@@ -62,7 +64,21 @@ const navItems = [
   { id: 'pegasus', label: 'Ing. Pegasus', corto: 'Pegasus', icono: MessageCircle },
   { id: 'universitario', label: 'Universitario & Tesis', corto: 'Universidad', icono: Award },
   { id: 'profesor_director', label: 'Profesor & Director', corto: 'Docentes', icono: UserCog },
+  { id: 'portal_padre', label: 'Portal Padre', corto: 'Padre', icono: Shield },
 ];
+
+// Qué items de nav ve cada rol en workspace_members.
+// Si no hay rol (sesión sin membership, dev local), se muestran todos salvo portal_padre.
+const NAV_IDS_BY_ROLE = {
+  parent:  ['dashboard', 'portal_padre'],
+  child:   ['dashboard', 'matematicas', 'quimica', 'phet', 'admision', 'agrotechia', 'pegasus'],
+  student: ['dashboard', 'matematicas', 'quimica', 'phet', 'admision', 'agrotechia', 'pegasus', 'universitario'],
+  teacher: ['dashboard', 'matematicas', 'quimica', 'phet', 'admision', 'agrotechia', 'pegasus', 'universitario', 'profesor_director'],
+  admin:   ['dashboard', 'matematicas', 'quimica', 'phet', 'admision', 'agrotechia', 'pegasus', 'universitario', 'profesor_director'],
+  owner:   ['dashboard', 'matematicas', 'quimica', 'phet', 'admision', 'agrotechia', 'pegasus', 'universitario', 'profesor_director'],
+};
+
+const NAV_IDS_DEFAULT = navItems.filter(n => n.id !== 'portal_padre').map(n => n.id);
 
 export default function MayanDashboard() {
   const [perfilActual, setPerfilActual] = useState('universitario');
@@ -91,6 +107,19 @@ export default function MayanDashboard() {
   const [mensajeMotivador, setMensajeMotivador] = useState('¡Juan! Llevas 5 días seguidos. ¡Sigue así!');
   
   const { isConnected, sendEvent } = useThesisSocket();
+
+  // Rol del usuario en su workspace (multi-tenant) — determina qué nav puede ver.
+  const { workspaceId, role } = useWorkspaceRole();
+
+  const allowedNavIds = role && NAV_IDS_BY_ROLE[role] ? NAV_IDS_BY_ROLE[role] : NAV_IDS_DEFAULT;
+  const visibleNavItems = navItems.filter((n) => allowedNavIds.includes(n.id));
+
+  // Guardia defensiva: un padre nunca debe quedar parado en una vista de aula aunque la fuerce.
+  useEffect(() => {
+    if (role === 'parent' && !NAV_IDS_BY_ROLE.parent.includes(vistaActiva)) {
+      setVistaActiva('dashboard');
+    }
+  }, [role, vistaActiva]);
 
   // Sincronizar clase .dark en <html> y persistir en localStorage
   useEffect(() => {
@@ -275,7 +304,7 @@ export default function MayanDashboard() {
         {/* Barra de navegación por módulos (desplazable en móvil) */}
         <nav aria-label="Módulos de Maya TIQIA" className="border-t border-emerald-800/60 bg-emerald-900">
           <div className="no-scrollbar mx-auto flex max-w-7xl items-center gap-1.5 overflow-x-auto px-4 py-2">
-            {navItems.map(({ id, label, corto, icono: Icono }) => (
+            {visibleNavItems.map(({ id, label, corto, icono: Icono }) => (
               <button
                 key={id}
                 onClick={() => setVistaActiva(id)}
@@ -295,6 +324,12 @@ export default function MayanDashboard() {
       <main className="mx-auto max-w-7xl px-4 py-6 sm:py-8">
         {vistaActiva === 'profesor_director' && (
           <PortalProfesorDirectorView
+            onVolver={() => setVistaActiva('dashboard')}
+            workspaceId={workspaceId}
+          />
+        )}
+        {vistaActiva === 'portal_padre' && (
+          <PortalPadreView
             onVolver={() => setVistaActiva('dashboard')}
           />
         )}
