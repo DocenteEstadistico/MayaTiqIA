@@ -43,3 +43,8 @@ build/
 # Scratch / Cache
 .sixth/
 .cache/
+
+# Capturas sueltas y assets no referenciados por el código
+/*.png
+/*.jfif
+/Pegassus_assets/
